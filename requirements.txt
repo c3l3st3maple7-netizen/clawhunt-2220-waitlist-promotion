@@ -1,0 +1,9 @@
+# Runtime and deployment
+SQLAlchemy>=2.0,<3
+alembic>=1.13
+# PostgreSQL 16 driver (deployment); the test suite runs on SQLite too
+psycopg[binary]>=3.2
+# Redis client: imported only by app/waitlist/queue.py
+redis>=5,<9
+# Tests
+pytest>=8

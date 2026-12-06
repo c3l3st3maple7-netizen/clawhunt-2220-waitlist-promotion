@@ -1,0 +1,12 @@
+event c7dd2fe4-2934-4bfa-823e-3710a3068ce6 · capacity 10 · starts 2026-12-06T09:00:00+00:00
+confirmed 10 · waiting 5 · now 2026-12-01T09:00:00+00:00
+  demo-cancel-1: promoted 1 · available_after 0
+  demo-cancel-2: promoted 1 · available_after 0
+  redelivery of demo-cancel-1: duplicate=True promoted=0
+  at 2026-12-06T08:05:00+00:00 (inside the cutoff): promoted 0, expired 3
+confirmed 10 · tickets 2
+  outbox signup.promoted: {"signup_id": "45d53d9f-380d-4f71-8c88-a61833869733", "member_id": "114c72af-0c47-49ff-81b8-fe512a2226d3", "event_id": "c7dd2fe4-2934-4bfa-823e-3710a3068ce6"}
+  outbox signup.promoted: {"signup_id": "14ca5a9f-f2bf-4182-beee-862a3fe50560", "member_id": "25f9261d-4312-48d7-8220-9b8541505cdb", "event_id": "c7dd2fe4-2934-4bfa-823e-3710a3068ce6"}
+  outbox waitlist.expired: {"signup_id": "f8cce2a7-60b6-407d-9608-a02699a76dc7", "member_id": "069d1d81-945e-4c9a-b6f6-39b619e4a0b7", "event_id": "c7dd2fe4-2934-4bfa-823e-3710a3068ce6", "reason": "promotion_closed"}
+  outbox waitlist.expired: {"signup_id": "40c03dd0-d51e-4610-b7dc-858277c2c168", "member_id": "59e4c5eb-9239-463e-8b96-c413f4afe8f6", "event_id": "c7dd2fe4-2934-4bfa-823e-3710a3068ce6", "reason": "promotion_closed"}
+  outbox waitlist.expired: {"signup_id": "8129015e-af8d-46f4-9972-c30f2bee4034", "member_id": "f71378d1-3b17-434c-b743-b9490d22ec65", "event_id": "c7dd2fe4-2934-4bfa-823e-3710a3068ce6", "reason": "promotion_closed"}

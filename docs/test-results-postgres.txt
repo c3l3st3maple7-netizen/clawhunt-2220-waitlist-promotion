@@ -1,0 +1,47 @@
+== server ==
+PostgreSQL 16.4 on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 7.5.0-3ubuntu1~18.04) 7.5.0, 64-bit
+host_auth=scram-sha-256
+negative check, wrong password must be refused:
+psql: error: connection to server at "127.0.0.1", port 55433 failed: FATAL:  password authentication failed for user "postgres"
+
+== alembic round trip on poc2220_mig ==
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+No new upgrade operations detected.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0001_waitlist_promotion -> , mini_events, mini_signups, mini_tickets, queue_processed_messages, outbox_events
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_waitlist_promotion, mini_events, mini_signups, mini_tickets, queue_processed_messages, outbox_events
+
+== full suite against PostgreSQL (PG_TEST_URL) ==
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: .
+configfile: pytest.ini
+testpaths: tests
+collected 110 items
+
+tests/test_cli.py .....                                                  [  4%]
+tests/test_concurrency.py .....                                          [  9%]
+tests/test_cutoff.py ..........                                          [ 18%]
+tests/test_delivery_contract.py ...........                              [ 28%]
+tests/test_idempotency.py .........                                      [ 36%]
+tests/test_postgres_live.py .....                                        [ 40%]
+tests/test_promotion.py ...........                                      [ 50%]
+tests/test_queue_order.py .                                              [ 51%]
+tests/test_queue_redis.py .......                                        [ 58%]
+tests/test_scheduler.py ..........                                       [ 67%]
+tests/test_schema.py ...........                                         [ 77%]
+tests/test_worker_contract.py .........................                  [100%]
+
+======================= 110 passed in 217.89s (0:03:37) ========================
