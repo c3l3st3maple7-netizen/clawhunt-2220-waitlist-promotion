@@ -14,6 +14,10 @@ DEFAULT_CUTOFF_MINUTES = 60
 DEFAULT_SCAN_INTERVAL_SECONDS = 300
 DEFAULT_MAX_ATTEMPTS = 5
 DEFAULT_VISIBILITY_TIMEOUT_SECONDS = 60
+DEFAULT_LOCK_TIMEOUT_SECONDS = 5
+DEFAULT_DB_RETRY_ATTEMPTS = 3
+DEFAULT_ISOLATION_LEVEL = "READ COMMITTED"
+ISOLATION_LEVELS = ("READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE")
 
 
 class ConfigError(RuntimeError):
@@ -74,6 +78,33 @@ def visibility_timeout_seconds() -> int:
     return _int_from_env(
         "WAITLIST_VISIBILITY_TIMEOUT_SECONDS", DEFAULT_VISIBILITY_TIMEOUT_SECONDS, minimum=5, maximum=86_400
     )
+
+
+def lock_timeout_seconds() -> int:
+    """``WAITLIST_LOCK_TIMEOUT_SECONDS`` — how long a worker waits for the event row lock."""
+    return _int_from_env(
+        "WAITLIST_LOCK_TIMEOUT_SECONDS", DEFAULT_LOCK_TIMEOUT_SECONDS, minimum=1, maximum=300
+    )
+
+
+def db_retry_attempts() -> int:
+    """``WAITLIST_DB_RETRY_ATTEMPTS`` — tries for one message when the database asks to retry."""
+    return _int_from_env(
+        "WAITLIST_DB_RETRY_ATTEMPTS", DEFAULT_DB_RETRY_ATTEMPTS, minimum=1, maximum=10
+    )
+
+
+def isolation_level() -> str:
+    """``DATABASE_ISOLATION_LEVEL`` — the PostgreSQL transaction level, explicit by default.
+
+    ``READ COMMITTED`` plus ``SELECT … FOR UPDATE`` is enough for this workload (see
+    README "并发控制与隔离级别"). A buyer that insists on a stricter level can set it, and
+    serialization failures are retried like deadlocks.
+    """
+    raw = (_text_from_env("DATABASE_ISOLATION_LEVEL", DEFAULT_ISOLATION_LEVEL) or DEFAULT_ISOLATION_LEVEL).upper()
+    if raw not in ISOLATION_LEVELS:
+        raise ConfigError(f"DATABASE_ISOLATION_LEVEL must be one of {ISOLATION_LEVELS}, got {raw!r}")
+    return raw
 
 
 def redis_url(*, required: bool = False) -> str | None:

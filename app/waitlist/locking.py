@@ -5,6 +5,19 @@ PostgreSQL (deployment)
     first transaction ends, then re-reads the confirmed count, so the capacity
     arithmetic always starts from committed data.
 
+    The engine runs at an explicit isolation level (``DATABASE_ISOLATION_LEVEL``,
+    default ``READ COMMITTED``). That is sufficient here and does not need
+    SERIALIZABLE: the only rows the arithmetic depends on are the event row (held
+    by the lock) and the event's signups, and every writer of those signups takes
+    the same event lock first. After the lock is granted, READ COMMITTED gives the
+    statement a fresh snapshot, so the count includes the transaction that just
+    committed. If a deployment chooses SERIALIZABLE anyway, the resulting ``40001``
+    is treated as retryable by ``worker.run_once``.
+
+    ``WAITLIST_LOCK_TIMEOUT_SECONDS`` bounds the wait: without it a stuck lock would
+    hang the consumer for ever. A timeout surfaces as SQLSTATE ``55P03`` and is
+    retried like a deadlock instead of being swallowed.
+
 SQLite (the test suite)
     SQLite has no row locks. The same function takes a process-wide re-entrant lock
     keyed by the event id, which serialises the workers of one process exactly as
@@ -31,6 +44,7 @@ from sqlalchemy import event as sa_event
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .config import lock_timeout_seconds
 from .models import Event
 
 _LOCKS: dict[str, threading.RLock] = {}
@@ -83,6 +97,9 @@ def locked_event(session: Session, event_id: uuid.UUID) -> Iterator[Event]:
     """Yield the event row while holding the lock that protects its arithmetic."""
     dialect = session.get_bind().dialect.name
     if dialect == "postgresql":
+        # SET LOCAL applies to this transaction only; the value is an int from config,
+        # so it cannot inject SQL.
+        session.connection().exec_driver_sql(f"SET LOCAL lock_timeout = {int(lock_timeout_seconds()) * 1000}")
         event = session.scalars(locked_event_select(event_id)).first()
         if event is None:
             raise EventNotFound(str(event_id))

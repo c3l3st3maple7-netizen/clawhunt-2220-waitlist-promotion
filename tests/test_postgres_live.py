@@ -12,16 +12,20 @@ promote the same signup twice.
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from datetime import timedelta
 
 import pytest
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
-from app.waitlist.locking import locked_event_select
+from app.db import make_engine
+from app.waitlist.locking import locked_event, locked_event_select
 from app.waitlist.models import Signup, Ticket
 from app.waitlist.promotion import promote_for_event
+from app.waitlist.retry import sqlstate_of
 
 from .conftest import PG_URL, add_signups, make_event
 
@@ -157,3 +161,34 @@ def test_promotion_respects_the_cutoff_with_a_real_row_lock(pg_factory, now):
         assert result.reason == "past_cutoff"
     finally:
         session.close()
+
+
+def test_make_engine_sets_the_isolation_level_on_the_server(monkeypatch):
+    """The level is explicit (not a server default) and reaches PostgreSQL as configured."""
+    monkeypatch.setenv("DATABASE_ISOLATION_LEVEL", "REPEATABLE READ")
+    engine = make_engine(PG_URL)
+    try:
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql("SHOW transaction_isolation").scalar() == "repeatable read"
+    finally:
+        engine.dispose()
+
+
+def test_a_held_event_lock_times_out_with_55p03_instead_of_hanging(pg_factory, now, monkeypatch):
+    """Without a lock timeout a stuck event row would hang the consumer for ever."""
+    monkeypatch.setenv("WAITLIST_LOCK_TIMEOUT_SECONDS", "1")
+    event_id = _seed(pg_factory, capacity=3, confirmed=3, waitlisted=2, cancelled=1, now=now)
+    holder = pg_factory()
+    waiter = pg_factory()
+    try:
+        with locked_event(holder, event_id):
+            started = time.monotonic()
+            with pytest.raises(OperationalError) as excinfo:
+                promote_for_event(waiter, event_id, now=now)
+            elapsed = time.monotonic() - started
+        assert sqlstate_of(excinfo.value) == "55P03"
+        assert elapsed >= 0.9
+    finally:
+        holder.rollback()
+        holder.close()
+        waiter.close()

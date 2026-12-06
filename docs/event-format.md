@@ -72,6 +72,8 @@ worker 从 Redis 队列消费两类消息，向 outbox 写出两类事件（`sig
 5. `now` 早于截止时间：按 `waitlist_seq` 升序转正 + 签发电子票 + `signup.promoted`。
 6. `now` 到达截止时间：不转正，候补记录各发一次 `waitlist.expired`。
 7. 提交。异常 → 回滚、`log.exception`、`nack`、重新抛出。
+8. 死锁 `40P01` / 序列化失败 `40001` / 锁超时 `55P03` 属于「数据库要求重试」：回滚后用新 session
+   重放整条消息，最多 `WAITLIST_DB_RETRY_ATTEMPTS` 次（每次记 warning，指数退避），用尽才 `nack` 并抛出。
 
 ## 5 分钟兜底扫描
 
@@ -80,5 +82,7 @@ worker 从 Redis 队列消费两类消息，向 outbox 写出两类事件（`sig
 1. **递补趟**：`status='open'`、有候补、`capacity − confirmed > 0` 的活动，按开始时间最早优先，最多 200 个。
 2. **截止补发趟**：`status='open'`、已有 `starts_at ≤ now + 截止分钟`、还有 `expired_notified_at IS NULL`
    的候补的活动。这一趟专门覆盖「活动满员、之后没有任何取消消息」的情况 —— 否则「未能递补」通知永远不会发出。
+
+两趟都经过 `locked_event()`，PostgreSQL 上会先 `SET LOCAL lock_timeout`，锁竞争超时按可重试错误处理。
 
 两趟按活动去重；已通知过的记录创建了 `expired_notified_at`，下一次扫描不会再选中该活动。

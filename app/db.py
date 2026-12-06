@@ -20,7 +20,9 @@ def make_engine(url: str | None = None):
     target = url or database_url()
     if target.startswith("sqlite"):
         return create_engine(target, future=True, connect_args={"check_same_thread": False})
-    return create_engine(target, future=True, pool_pre_ping=True)
+    # The isolation level is set explicitly instead of relying on a server default:
+    # the promotion correctness argument is written against READ COMMITTED (README).
+    return create_engine(target, future=True, pool_pre_ping=True, isolation_level=config.isolation_level())
 
 
 def make_session_factory(engine) -> sessionmaker[Session]:

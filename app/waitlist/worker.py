@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .config import ConfigError
+from .config import ConfigError, db_retry_attempts
 from .config import consumer_name as env_consumer_name
 from .config import database_url as env_database_url
 from .config import redis_url as env_redis_url
@@ -40,6 +40,7 @@ from .promotion import (
     promote_for_event,
 )
 from .queue import Message, Queue, RedisQueue, redis_client_from_url
+from .retry import backoff_seconds, is_transient
 
 log = logging.getLogger("waitlist.worker")
 
@@ -201,6 +202,45 @@ def handle_message(
     )
 
 
+def handle_with_retry(
+    session_factory,
+    message: Message,
+    *,
+    now: datetime | None = None,
+    expected_org_id: uuid.UUID | None = None,
+    attempts: int | None = None,
+) -> HandlerResult:
+    """Handle one message, giving transient database errors their own bounded retries.
+
+    A deadlock (``40P01``), a serialization failure (``40001``) or a lock timeout
+    (``55P03``) means the attempt was rolled back cleanly, so a fresh session replays
+    the whole message. Every retry is logged; when the attempts are used up the last
+    error is raised, which ``run_once`` turns into a ``nack`` — never a silent drop.
+    """
+    total = db_retry_attempts() if attempts is None else attempts
+    for attempt in range(1, total + 1):
+        session = session_factory()
+        try:
+            return handle_message(session, message, now=now, expected_org_id=expected_org_id)
+        except Exception as exc:
+            session.rollback()
+            if attempt < total and is_transient(exc):
+                log.warning(
+                    "transient database error on %s (%s), retry %d/%d: %s",
+                    message.message_id,
+                    message.event_type,
+                    attempt,
+                    total,
+                    exc,
+                )
+                time.sleep(backoff_seconds(attempt))
+                continue
+            raise
+        finally:
+            session.close()
+    raise AssertionError("unreachable: the last attempt returns or raises")
+
+
 def run_once(
     queue: Queue,
     session_factory,
@@ -215,16 +255,12 @@ def run_once(
         message = queue.pop()
         if message is None:
             break
-        session = session_factory()
         try:
-            result = handle_message(session, message, now=now, expected_org_id=expected_org_id)
+            result = handle_with_retry(session_factory, message, now=now, expected_org_id=expected_org_id)
         except Exception:
-            session.rollback()
             queue.nack(message)
             log.exception("message %s failed (%s)", message.message_id, message.event_type)
             raise
-        finally:
-            session.close()
         queue.ack(message)
         results.append(result)
     return results

@@ -81,6 +81,7 @@ capacity 10 · 取消 4 人 · 候补 20 人
 | 统一字段、UUID、软删除 | `app/waitlist/models.py`、`migrations/versions/0001_waitlist_promotion.py` | `tests/test_schema.py`（含 `mini_tickets` 双外键、索引、迁移升级/降级/再升级） |
 | 只用虚构数据、无客户名称 | 全仓库 | `tests/test_delivery_contract.py` |
 | 配置与密钥只从环境变量 | `app/waitlist/config.py` 是唯一读 `os.environ` 的模块 | `test_environment_is_read_in_one_place` |
+| 并发正确性依据与数据库重试 | `app/waitlist/locking.py`（显式隔离级别、`SET LOCAL lock_timeout`）、`app/waitlist/retry.py` | `tests/test_retry.py` 12 个（40P01/40001/55P03 识别、退避、重试上限、非瞬时错误不重试、sweep 重试）；`test_postgres_live.py::test_a_held_event_lock_times_out_with_55p03_instead_of_hanging`、`test_make_engine_sets_the_isolation_level_on_the_server` |
 
 ## 本轮修掉的真实缺陷（都有回归测试）
 
@@ -97,7 +98,9 @@ capacity 10 · 取消 4 人 · 候补 20 人
 6. **`mini_tickets.event_id` 无外键、无索引**：删除活动会留下孤立票，按活动查票也走全表。模型与迁移已补。
 7. **`released_seat` 字符串误判**：`"false"`/`0` 被当成真值会替没有释放的名额转正。现在统一识别假值。
 8. **重复消息会回滚调用方事务**：改为先查询幂等键，只有并发的唯一约束冲突才回滚（`run_once` 每条消息独立 session）。
-9. **无 CI、无脚本、无实库验证入口**：新增 GitHub Actions（PostgreSQL 16 服务 + ruff + mypy + pytest + 迁移往返）
+9. **数据库要求重试时无处理、行锁无超时**：死锁/序列化失败/锁超时会让消息直接失败，锁竞争还可能无限挂住。
+   现在显式设置隔离级别、加 `SET LOCAL lock_timeout`，并把三类 SQLSTATE 作为可重试错误（有界重试 + 日志 + 用尽后抛出）。
+10. **无 CI、无脚本、无实库验证入口**：新增 GitHub Actions（PostgreSQL 16 服务 + ruff + mypy + pytest + 迁移往返）
    与 `scripts/check.sh`、`scripts/verify_postgres.sh`、`scripts/pg_local.sh`（均 755）。
 
 ## 实测结果
@@ -106,7 +109,7 @@ capacity 10 · 取消 4 人 · 候补 20 人
 |---|---|
 | `ruff check .` | All checks passed |
 | `mypy` | Success: no issues found in 12 source files |
-| `pytest`（SQLite） | 105 passed, 5 skipped（skip 的是仅 PG 的用例） |
-| `pytest`（PostgreSQL 16.4，TCP + SCRAM） | 110 passed in 217.89s |
+| `pytest`（SQLite） | 117 passed, 7 skipped（skip 的是仅 PG 的用例） |
+| `pytest`（PostgreSQL 16.4，TCP + SCRAM） | 124 passed in 247.64s |
 | Alembic SQLite / PostgreSQL | upgrade → check（No new upgrade operations detected）→ downgrade base → upgrade |
 | demo | `deliver/demo.txt` |

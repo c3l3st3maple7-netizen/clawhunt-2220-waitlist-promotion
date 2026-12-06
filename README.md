@@ -10,7 +10,7 @@
 ```bash
 pip install -r requirements.txt
 
-python -m pytest -v                       # 105 passed, 5 skipped（SQLite，无需数据库服务器）
+python -m pytest -v                       # 117 passed, 7 skipped（SQLite，无需数据库服务器）
 python -m app.waitlist.cli demo           # 不连数据库，打印一遍完整场景
 DATABASE_URL='sqlite+pysqlite:///./poc.db' python -m app.waitlist.cli sweep   # 5 分钟兜底扫描一次
 
@@ -107,11 +107,36 @@ RestartSec=3
 | `WAITLIST_SCAN_INTERVAL_SECONDS` | `300` | 兜底扫描周期 |
 | `WAITLIST_MAX_ATTEMPTS` | `5` | 同一条消息最多投递几次，超过后进死信 stream |
 | `WAITLIST_VISIBILITY_TIMEOUT_SECONDS` | `60` | 消费中消息空闲多久后被 `XAUTOCLAIM` 接管 |
+| `WAITLIST_LOCK_TIMEOUT_SECONDS` | `5` | 等待活动行锁的上限；超时以 SQLSTATE `55P03` 失败并重试，不会无限挂住 |
+| `WAITLIST_DB_RETRY_ATTEMPTS` | `3` | 死锁 `40P01` / 序列化失败 `40001` / 锁超时 `55P03` 时，一条消息最多尝试几次 |
+| `DATABASE_ISOLATION_LEVEL` | `READ COMMITTED` | PostgreSQL 事务隔离级别（显式设置，可设 REPEATABLE READ / SERIALIZABLE） |
 
 `worker.run_once()` 对异常一律 `log.exception` + `nack` + **重新抛出**（不吞异常）。`nack` 会先 `XACK`
 原投递，再把消息以 `attempts + 1` 重新 `XADD`；达到 `WAITLIST_MAX_ATTEMPTS` 后写入
 `clawhunt:waitlist:{org_id}:dead` 并记 error 日志。消费进程由 systemd `Restart=always` 拉起，
 所以一条坏消息不会让整个消费循环卡死。
+
+## 并发控制与隔离级别
+
+结论：**READ COMMITTED（显式设置）+ `SELECT … FOR UPDATE`** 足以保证「confirmed ≤ capacity」，
+不需要 SERIALIZABLE；同时把「数据库让重试」的三类错误当作可重试，不会静默丢弃。
+
+* 名额计算只依赖两处数据：被锁的活动行（`capacity`）与该活动的报名行（`confirmed` 计数）。
+* 所有会改变这两处的写路径都必须先拿同一个活动行锁：worker 的每条消息、兜底扫描的每次递补都是
+  `locked_event()` 先锁后算。两个 worker 因此在同一活动上串行；第二个在锁释放后拿到 READ COMMITTED 的
+  新快照，读到第一个事务已提交的结果，可用名额为 0，不再重复转正（`tests/test_postgres_live.py::
+  test_second_worker_waits_and_then_sees_the_committed_promotion` 实测两个连接两个事务）。
+* 既然所有写入都经过同一把行锁，就没有「两个事务各读旧值再各自写」的窗口，SERIALIZABLE 提供的
+  额外检测在这里不会被触发，只会带来 40001 重试开销。隔离级别仍由 `DATABASE_ISOLATION_LEVEL` 显式设置
+  （默认 `READ COMMITTED`），内部评审或客户若要求更严格级别，改环境变量即可，见下一条。
+* **数据库要求重试时**（死锁 `40P01`、序列化失败 `40001`、锁超时 `55P03`）：`worker.handle_with_retry()`
+  回滚后用新 session 重放整条消息，最多 `WAITLIST_DB_RETRY_ATTEMPTS` 次（指数退避 + 抖动），每次记 warning；
+  用尽后把最后一次异常抛出 → `run_once` 记 error、`nack`（超过 `WAITLIST_MAX_ATTEMPTS` 进死信），
+  绝不吞掉。`cli sweep` 同样对整趟扫描重试。因为一次尝试只在一个事务里，回滚后不会留下半截状态；
+  幂等行与递补同生共死，重放不会多转正。
+* **不会无限等待**：`locked_event()` 在 PostgreSQL 上先 `SET LOCAL lock_timeout`（`WAITLIST_LOCK_TIMEOUT_SECONDS`，
+  默认 5 秒），拿不到锁就以 `55P03` 失败，交由上面的重试逻辑处理。
+* 代价：拿不到锁时最多等 5 秒再重试；吞吐由同一活动串行化决定，不同活动之间互不阻塞。
 
 ## 事件格式
 

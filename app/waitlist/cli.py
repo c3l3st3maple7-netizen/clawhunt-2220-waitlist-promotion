@@ -107,18 +107,30 @@ def demo(out=sys.stdout) -> int:
 
 
 def sweep_once(factory, *, now: datetime | None = None) -> dict:
+    from .config import db_retry_attempts
+    from .retry import backoff_seconds, is_transient
     from .scheduler import scan_and_promote
 
-    session = factory()
     moment = now or datetime.now(UTC)
-    try:
-        results = scan_and_promote(session, now=moment)
-        session.commit()
-    except Exception:
-        session.rollback()
-        raise
-    finally:
-        session.close()
+    total = db_retry_attempts()
+    results = []
+    for attempt in range(1, total + 1):
+        session = factory()
+        try:
+            results = scan_and_promote(session, now=moment)
+            session.commit()
+            break
+        except Exception as exc:
+            session.rollback()
+            if attempt < total and is_transient(exc):
+                logging.getLogger("waitlist.cli").warning(
+                    "transient database error during sweep, retry %d/%d: %s", attempt, total, exc
+                )
+                time.sleep(backoff_seconds(attempt))
+                continue
+            raise
+        finally:
+            session.close()
     return {
         "ran_at": moment.isoformat(),
         "interval_seconds": scan_interval_seconds(),
