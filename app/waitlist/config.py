@@ -44,11 +44,13 @@ def _text_from_env(name: str, default: str | None = None) -> str | None:
     return raw.strip()
 
 
-def database_url(*, required: bool = False) -> str:
-    """``DATABASE_URL`` — the only way a runtime command finds its database.
+def database_url(*, required: bool = True) -> str:
+    """``DATABASE_URL`` — the only way a command finds its database.
 
-    ``required`` is what the CLI uses: without it a sweep would otherwise run
-    happily against a throwaway in-memory SQLite database and report success.
+    There is no default: a missing value raises, and every runtime entry point
+    therefore stops with exit code 2 instead of pretending to work against an
+    invisible in-memory database. ``required=False`` exists only for tests that
+    build their own engine and never reaches a command.
     """
     raw = _text_from_env("DATABASE_URL")
     if raw:

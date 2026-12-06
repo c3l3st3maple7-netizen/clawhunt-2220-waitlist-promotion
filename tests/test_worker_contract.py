@@ -166,3 +166,24 @@ def test_the_module_entry_point_is_the_consumer_the_readme_documents():
 
 def test_main_is_reachable_from_the_module_namespace():
     assert callable(main)
+
+
+def test_there_is_no_implicit_database_or_organisation(monkeypatch):
+    """Every runtime value must be given; nothing falls back to a default tenant or file."""
+    from app.waitlist import config
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("WAITLIST_ORG_ID", raising=False)
+    with pytest.raises(ConfigError):
+        config.database_url()
+    with pytest.raises(ConfigError):
+        config.waitlist_org_id(required=True)
+    assert config.waitlist_org_id() is None          # no invented organisation id
+
+
+def test_the_organisation_id_must_be_a_uuid(monkeypatch):
+    from app.waitlist import config
+
+    monkeypatch.setenv("WAITLIST_ORG_ID", "../../etc")
+    with pytest.raises(ConfigError):
+        config.waitlist_org_id(required=True)

@@ -12,7 +12,7 @@ from .waitlist import config
 from .waitlist.models import Base
 
 
-def database_url(*, required: bool = False) -> str:
+def database_url(*, required: bool = True) -> str:
     return config.database_url(required=required)
 
 

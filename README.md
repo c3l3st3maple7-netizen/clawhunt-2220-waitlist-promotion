@@ -10,7 +10,7 @@
 ```bash
 pip install -r requirements.txt
 
-python -m pytest -v                       # 120 passed, 7 skipped（SQLite，无需数据库服务器）
+python -m pytest -v                       # 122 passed, 7 skipped（SQLite，无需数据库服务器）
 python -m app.waitlist.cli demo           # 不连数据库，打印一遍完整场景
 DATABASE_URL='sqlite+pysqlite:///./poc.db' python -m app.waitlist.cli sweep   # 5 分钟兜底扫描一次
 

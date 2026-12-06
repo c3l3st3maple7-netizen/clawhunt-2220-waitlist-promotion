@@ -113,7 +113,7 @@ capacity 10 · 取消 4 人 · 候补 20 人
 |---|---|
 | `ruff check .` | All checks passed |
 | `mypy` | Success: no issues found in 12 source files |
-| `pytest`（SQLite） | 120 passed, 7 skipped（skip 的是仅 PG 的用例） |
-| `pytest`（PostgreSQL 16.4，TCP + SCRAM） | 126 passed, 1 skipped in 255.79s |
+| `pytest`（SQLite） | 122 passed, 7 skipped（skip 的是仅 PG 的用例） |
+| `pytest`（PostgreSQL 16.4，TCP + SCRAM） | 128 passed, 1 skipped in 260.95s |
 | Alembic SQLite / PostgreSQL | upgrade → check（No new upgrade operations detected）→ downgrade base → upgrade |
 | demo | `deliver/demo.txt` |
