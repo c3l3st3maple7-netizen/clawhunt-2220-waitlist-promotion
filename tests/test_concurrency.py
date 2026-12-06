@@ -22,7 +22,7 @@ from app.waitlist.locking import _lock_for, locked_event, locked_event_select
 from app.waitlist.models import Base, Event, Signup, Ticket
 from app.waitlist.promotion import confirmed_count, promote_for_event
 
-from .conftest import START, add_signups
+from .conftest import PG_URL, START, add_signups
 
 
 @pytest.fixture()
@@ -168,3 +168,25 @@ def test_postgres_uses_a_row_lock():
 def test_the_sqlite_path_does_not_touch_another_event_lock():
     assert _lock_for("event-a") is _lock_for("event-a")
     assert _lock_for("event-a") is not _lock_for("event-b")
+
+
+@pytest.mark.skipif(bool(PG_URL), reason="asserts the SQLite dialect branch; PostgreSQL runs FOR UPDATE on purpose")
+def test_the_sqlite_path_never_runs_a_for_update_statement(session, event):
+    """Offline runs must not depend on PostgreSQL syntax: locking is the process lock."""
+    from sqlalchemy import event as sa_event
+
+    statements: list[str] = []
+    bind = session.get_bind()
+
+    def capture(conn, cursor, statement, parameters, context, executemany):  # pragma: no cover - listener
+        statements.append(statement)
+
+    sa_event.listen(bind, "before_cursor_execute", capture)
+    try:
+        with locked_event(session, event.id) as locked:
+            assert locked.id == event.id
+    finally:
+        sa_event.remove(bind, "before_cursor_execute", capture)
+
+    assert statements, "the locking read must still happen on SQLite"
+    assert all("FOR UPDATE" not in statement.upper() for statement in statements)

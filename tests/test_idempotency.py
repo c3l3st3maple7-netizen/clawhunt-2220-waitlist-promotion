@@ -145,3 +145,37 @@ def test_message_without_event_id_is_rejected(session, now):
 
     with pytest.raises(UnsupportedMessage):
         handle_message(session, Message(message_id="m-y", event_type="signup.cancelled", payload={}), now=now)
+
+
+def test_a_duplicate_under_a_new_id_cannot_use_a_free_seat_twice(session, event, now):
+    """Even with seats still free, one cancellation cannot promote twice.
+
+    Capacity 10, confirmed 9: one seat is free *before* the message arrives. The
+    first delivery promotes 1 (the seat really is free); the same cancellation
+    redelivered under another message_id finds no free seat and promotes nobody.
+    """
+    seated, queued = add_signups(session, event, confirmed=9, waitlisted=2)
+    first = handle_message(session, _cancelled_message(event, seated[0], "m-free-1"), now=now)
+    again = handle_message(session, _cancelled_message(event, seated[0], "m-free-2"), now=now)
+    third = handle_message(session, _cancelled_message(event, seated[0], "m-free-3"), now=now)
+
+    assert first.promotion.promoted == 1
+    assert again.promotion.promoted == 0 and again.promotion.reason == "no_free_seat"
+    assert third.promotion.promoted == 0
+    assert confirmed_count(session, event.id) == 10          # never above capacity
+    assert len(list(session.scalars(select(Ticket)))) == 1
+    assert [signup.waitlist_seq for signup in queued if signup.status == "confirmed"] == [1]
+
+
+def test_ten_deliveries_with_distinct_ids_still_stop_at_the_capacity(session, event, now):
+    """The seat arithmetic, not the message id, is the bound: ids are attacker-controlled."""
+    seated, _ = add_signups(session, event, confirmed=8, waitlisted=5)
+    session.commit()
+    messages = [_cancelled_message(event, seated[0], f"m-{index}") for index in range(10)]
+    promoted = 0
+    for message in messages:
+        result = handle_message(session, message, now=now)
+        promoted += result.promotion.promoted
+    assert promoted == 2                                     # exactly the two free seats
+    assert confirmed_count(session, event.id) == 10
+    assert len(list(session.scalars(select(Ticket)))) == 2

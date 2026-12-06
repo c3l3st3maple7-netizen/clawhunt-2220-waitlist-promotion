@@ -39,6 +39,9 @@ confirmed_count == 10 · tickets == 2 · queue_processed_messages == 1
 但实时名额为 0，所以仍然不转正（消息键 + 实时名额双保险）。
 `test_a_failed_promotion_does_not_mark_the_message_processed` 证明递补失败时幂等行随之回滚，消息可以重试。
 `test_a_duplicate_does_not_roll_back_other_work_in_the_session` 证明重复消息不会顺手丢掉调用方尚未提交的改动。
+`test_a_duplicate_under_a_new_id_cannot_use_a_free_seat_twice`（名额 10、已确认 9、先有 1 个空位：第一次转正 1 人，
+换 id 再投 2 次都是 0）与 `test_ten_deliveries_with_distinct_ids_still_stop_at_the_capacity`（10 条不同 id 的重复消息，
+转正合计仍等于初始空位数 2）证明**上限来自实时名额而不是 message_id**，即 message_id 可被伪造也不会超额。
 
 ## AC3 —— 截止之后不递补，`waitlist.expired` 对同一记录只发一次
 
@@ -81,6 +84,7 @@ capacity 10 · 取消 4 人 · 候补 20 人
 | 统一字段、UUID、软删除 | `app/waitlist/models.py`、`migrations/versions/0001_waitlist_promotion.py` | `tests/test_schema.py`（含 `mini_tickets` 双外键、索引、迁移升级/降级/再升级） |
 | 只用虚构数据、无客户名称 | 全仓库 | `tests/test_delivery_contract.py` |
 | 配置与密钥只从环境变量 | `app/waitlist/config.py` 是唯一读 `os.environ` 的模块 | `test_environment_is_read_in_one_place` |
+| 离线运行不依赖 PG 方言 | `locked_event()` 按方言分支；SQLite 用进程锁 | `tests/test_concurrency.py::test_the_sqlite_path_never_runs_a_for_update_statement`（捕获执行过的 SQL，断言无 `FOR UPDATE`） |
 | 并发正确性依据与数据库重试 | `app/waitlist/locking.py`（显式隔离级别、`SET LOCAL lock_timeout`）、`app/waitlist/retry.py` | `tests/test_retry.py` 12 个（40P01/40001/55P03 识别、退避、重试上限、非瞬时错误不重试、sweep 重试）；`test_postgres_live.py::test_a_held_event_lock_times_out_with_55p03_instead_of_hanging`、`test_make_engine_sets_the_isolation_level_on_the_server` |
 
 ## 本轮修掉的真实缺陷（都有回归测试）
@@ -109,7 +113,7 @@ capacity 10 · 取消 4 人 · 候补 20 人
 |---|---|
 | `ruff check .` | All checks passed |
 | `mypy` | Success: no issues found in 12 source files |
-| `pytest`（SQLite） | 117 passed, 7 skipped（skip 的是仅 PG 的用例） |
-| `pytest`（PostgreSQL 16.4，TCP + SCRAM） | 124 passed in 247.64s |
+| `pytest`（SQLite） | 120 passed, 7 skipped（skip 的是仅 PG 的用例） |
+| `pytest`（PostgreSQL 16.4，TCP + SCRAM） | 126 passed, 1 skipped in 255.79s |
 | Alembic SQLite / PostgreSQL | upgrade → check（No new upgrade operations detected）→ downgrade base → upgrade |
 | demo | `deliver/demo.txt` |

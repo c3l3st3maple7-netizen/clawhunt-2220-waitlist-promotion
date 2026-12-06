@@ -10,7 +10,7 @@
 ```bash
 pip install -r requirements.txt
 
-python -m pytest -v                       # 117 passed, 7 skipped（SQLite，无需数据库服务器）
+python -m pytest -v                       # 120 passed, 7 skipped（SQLite，无需数据库服务器）
 python -m app.waitlist.cli demo           # 不连数据库，打印一遍完整场景
 DATABASE_URL='sqlite+pysqlite:///./poc.db' python -m app.waitlist.cli sweep   # 5 分钟兜底扫描一次
 
@@ -156,6 +156,9 @@ outbox 事件 payload、Redis 键与消费组约定。
 
 * SQLite 没有行锁，本地测试用一个进程内锁把 worker 串行化；部署（PostgreSQL）走真实的
   `SELECT … FOR UPDATE`，`tests/test_postgres_live.py` 用两个连接、两个事务实测（需 `PG_TEST_URL`）。
+  两条路径在 `locked_event()` 里按方言分支，离线运行时**不会执行任何 PostgreSQL 特有语法**
+  （`tests/test_concurrency.py::test_the_sqlite_path_never_runs_a_for_update_statement` 捕获 SQL 断言无 `FOR UPDATE`），
+  所以 `pip install` 后不装数据库也能跑完全部并发/幂等/截止测试。
 * 截止后的 `waitlist.expired` 由消息消费或兜底扫描触发：若既没有新消息、扫描也没跑，通知会等到下一次扫描，
   最多晚 `WAITLIST_SCAN_INTERVAL_SECONDS`（默认 5 分钟）。这是宁可晚到也不漏发的取舍。
 * 候补序号不重排：中间取消留下的空号保留，递补只按大小顺序取。
